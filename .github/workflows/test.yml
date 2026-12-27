@@ -1,0 +1,34 @@
+name: test
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e .[rst] pytest
+      - run: pytest
+  upstream:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/checkout@v6
+        with:
+          repository: numpy/numpydoc
+          ref: 9def1f987e42c9437a13347a86ba678087ce067a
+          path: numpydoc-upstream
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -e . -e ./numpydoc-upstream pytest pytest-cov matplotlib
+      - run: tools/run_upstream_tests.sh numpydoc-upstream
