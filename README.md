@@ -52,6 +52,13 @@ Parsing never raises. Problems such as a misspelled heading, a duplicate
 section or `x: int` without the space are listed in `diagnostics`, and their
 text stays in the tree.
 
+## Checking docstrings against signatures
+
+`python tools/check_signatures.py PACKAGE_OR_FILE` is an example of what the tree
+allows. It reports misspelled, unknown and undocumented parameters, and
+documented defaults that differ from the real ones, at their position in the
+file. It does not import the code, so it cannot see names added by decorators.
+
 ## Compatibility with numpydoc
 
 `numpydoc_ast.compat.install()` removes numpydoc's parsing code and puts this
