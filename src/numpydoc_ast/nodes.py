@@ -23,8 +23,7 @@ class Span(NamedTuple):
     end: Position
 
 
-@dataclass(frozen=True, slots=True)
-class Line:
+class Line(NamedTuple):
     """A source line, or the part of it left once indentation is removed."""
 
     text: str
@@ -33,7 +32,7 @@ class Line:
 
     @property
     def blank(self) -> bool:
-        return not self.text.strip()
+        return not self.text or self.text.isspace()
 
     @property
     def indent(self) -> int:
@@ -45,11 +44,11 @@ class Line:
 
     def slice(self, start: int, end: int) -> Text:
         """The fragment ``[start:end]``, without surrounding whitespace."""
-        raw = self.text[start:end]
-        start += len(raw) - len(raw.lstrip())
-        value = raw.strip()
-        begin = Position(self.row, self.column + start)
-        return Text(value, Span(begin, Position(self.row, begin.column + len(value))))
+        raw = self.text[start:end].rstrip()
+        value = raw.lstrip()
+        column = self.column + start + len(raw) - len(value)
+        row = self.row
+        return Text(value, Span(Position(row, column), Position(row, column + len(value))))
 
     def stripped(self) -> Text:
         return self.slice(0, len(self.text))

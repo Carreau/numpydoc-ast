@@ -66,8 +66,9 @@ python tools/check_positions.py numpy scipy    # does every span select its text
 
 Known differences from numpydoc:
 
-- numpydoc adds a second blank line after a `::` that is not followed by an
-  indented block. This parser does not.
+- numpydoc's development version adds a second blank line after a `::` that is
+  not followed by an indented block. That came with numpydoc#725, and 1.11.0
+  does not do it. Neither does this parser.
 - An underline must consist only of `-` or `=`. numpydoc only checks how the
   line starts, so it also accepts `----------%(name)s`.
 - A carriage return at the end of a line is dropped.

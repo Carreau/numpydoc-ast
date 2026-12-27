@@ -11,7 +11,6 @@ import difflib
 import inspect
 import re
 from collections.abc import Iterable, Sequence
-from os.path import commonprefix
 from typing import Any
 
 from ._types import parse_type, split_top_level
@@ -95,8 +94,24 @@ def parse_object(obj: Any) -> Docstring:
 
 def _dedent(lines: Iterable[Line]) -> list[Line]:
     lines = list(lines)
-    margin = len(commonprefix([ln.text[: ln.indent] for ln in lines if not ln.blank]))
-    return [Line("", ln.row, ln.column) if ln.blank else ln.drop(margin) for ln in lines]
+    # The common prefix of all lines is that of the smallest and the largest.
+    texts = [ln.text for ln in lines if not ln.blank]
+    if not texts:
+        margin = 0
+    else:
+        first, last = min(texts), max(texts)
+        margin = len(first) - len(first.lstrip())
+        while not last.startswith(first[:margin]):
+            margin -= 1
+    if margin == 0:
+        # Most calls: nothing to remove except the content of blank lines.
+        return [Line("", ln.row, ln.column) if ln.text.isspace() else ln for ln in lines]
+    return [
+        Line("", ln.row, ln.column)
+        if ln.blank
+        else Line(ln.text[margin:], ln.row, ln.column + margin)
+        for ln in lines
+    ]
 
 
 def _trim(lines: Sequence[Line]) -> Sequence[Line]:

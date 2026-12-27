@@ -24,6 +24,8 @@ _LEADING_SHAPE = re.compile(r"(?P<shape>\([^()]*\))\s+(?=[\w`{])(?!(?:or|and|if)
 
 def split_top_level(text: str, separator: re.Pattern[str]) -> list[tuple[int, int]]:
     """Ranges of ``text`` between separators outside brackets and quotes."""
+    if not separator.search(text):
+        return [(0, len(text))]
     ranges, start, depth, i = [], 0, 0, 0
     while i < len(text):
         char = text[i]
