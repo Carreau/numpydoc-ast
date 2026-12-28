@@ -11,7 +11,7 @@ import re
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 
-from .nodes import Parameter, ParameterSection, Position, Section, Text, TypeSpec
+from .nodes import Block, Parameter, ParameterSection, Position, Section, Text, TypeSpec
 from .parser import KNOWN_SECTIONS, canonical_name
 from .source import SourceDocstring, parse_source
 
@@ -20,6 +20,8 @@ RULES = {
     "wrong-default": True,
     "misspelled-parameter": True,
     "misspelled-section": True,
+    "missing-blank-line": True,
+    "missing-stars": True,
     "missing-space-before-colon": True,
     "underline-length": True,
     "none-default": False,
@@ -31,6 +33,8 @@ DEFAULT_RULES = frozenset(rule for rule, enabled in RULES.items() if enabled)
 
 #: Placeholders that a function replaces with the documented default.
 _PLACEHOLDERS = (None, "warn", "deprecated")
+#: Headings that other styles use for Parameters.
+_PARAMETER_ALIASES = ("Arguments", "Args")
 _IGNORE = re.compile(r"#\s*numpydoc-ast:\s*ignore(?:\[(?P<rules>[^\]]*)\])?")
 
 _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -142,10 +146,11 @@ class _Checker:
         self.doc = item.docstring
         self.origin = origin
         self.lines = lines
+        self.is_method = item.owner is not None
 
     def run(self) -> Iterator[Finding]:
-        yield from self.check_headings()
         function = _described_function(self.item)
+        yield from self.check_headings(function)
         if function is not None:
             yield from self.check_parameters(function)
 
@@ -161,7 +166,7 @@ class _Checker:
 
     # Headings
 
-    def check_headings(self) -> Iterator[Finding]:
+    def check_headings(self, function: _Function | None) -> Iterator[Finding]:
         for diagnostic in self.doc.diagnostics:
             if diagnostic.code == "underline-length":
                 title, below = diagnostic.span
@@ -177,13 +182,45 @@ class _Checker:
         for section in self.doc.sections:
             # "Example 1" is a heading of its own.
             if not section.known and not re.search(r"\d", section.name):
-                yield from self.check_section_name(section, taken)
+                close = difflib.get_close_matches(section.name, KNOWN_SECTIONS, 1, 0.8)
+                if close:
+                    yield from self.rename_section(section, close[0], taken)
+                elif section.name.rstrip(":") in _PARAMETER_ALIASES and function is not None:
+                    names = {n.lstrip("*") for n in _signature(function, self.is_method)}
+                    first = re.match(r"\**(\w+)", section.content.text)
+                    if first and first[1] in names:
+                        yield from self.rename_section(section, "Parameters", taken)
+        for block in (
+            self.doc.summary,
+            self.doc.extended_summary,
+            *(section.content for section in self.doc.sections),
+        ):
+            yield from self.check_blank_lines(block, taken)
 
-    def check_section_name(self, section: Section, taken: set[str]) -> Iterator[Finding]:
-        close = difflib.get_close_matches(section.name, KNOWN_SECTIONS, 1, 0.8)
-        if not close or section.underline is None:
+    def check_blank_lines(self, block: Block, taken: set[str]) -> Iterator[Finding]:
+        """Find headings that numpydoc takes for text, as they follow it directly."""
+        for before, title, below in zip(block.lines, block.lines[1:], block.lines[2:]):
+            name, underline = canonical_name(title.text), below.text.strip()
+            if (
+                before.blank
+                or title.indent
+                or name not in KNOWN_SECTIONS
+                or len(underline) < 3
+                or set(underline) not in ({"-"}, {"="})
+            ):
+                continue
+            position = self.place(title.stripped().span.start)
+            fix: tuple[Edit, ...] = ()
+            if name not in taken:
+                taken.add(name)
+                newline = "\r\n" if self.lines[position.line].endswith("\r") else "\n"
+                fix = (Edit(position.line, 0, 0, newline),)
+            message = f"Section {name!r} needs a blank line before it"
+            yield Finding("missing-blank-line", message, position, fix)
+
+    def rename_section(self, section: Section, name: str, taken: set[str]) -> Iterator[Finding]:
+        if section.underline is None:
             return
-        name = close[0]
         fix: tuple[Edit, ...] = ()
         # numpydoc rejects a docstring that has the same section twice.
         if name not in taken:
@@ -204,8 +241,9 @@ class _Checker:
         ]
         if not sections:
             return
-        actual = _signature(function, self.item.owner is not None)
+        actual = _signature(function, self.is_method)
         known = {name.lstrip("*") for name in actual}
+        starred = {name.lstrip("*"): name for name in actual if name.startswith("*")}
 
         documented: list[tuple[Text, Parameter]] = []
         for section in sections:
@@ -232,6 +270,10 @@ class _Checker:
         for name, parameter in documented:
             if name.value in actual:
                 yield from self.check_default(name.value, parameter, actual[name.value])
+            elif right := starred.get(name.value.lstrip("*")):
+                message = f"{name.value!r} should be {right!r}"
+                where = self.place(name.span.start)
+                yield Finding("missing-stars", message, where, (self.replace(name, right),))
             elif name.value.lstrip("*") not in known and closed and name.value.isidentifier():
                 yield from self.check_unknown(name, missing)
         if missing:
