@@ -146,9 +146,39 @@ def test_line_endings_and_unicode_are_kept(newline):
     assert fix_source(source)[0] == expected
 
 
-def test_docstring_with_escapes_is_left_alone():
-    source = parameters("x=1", "x : int, default 2\n    A\\tb.")
+@pytest.mark.parametrize(
+    "extra", ["A\\tb.", "\\\\alpha \\N{BULLET} \\x41.", "A \\\n    b.", '\\d é \\"\\".']
+)
+def test_escapes_around_a_fix_are_kept(extra):
+    source = parameters("x=1", f"x : int, default 2\n    {extra}", before="# é\n")
+    fixed = source.replace("default 2", "default 1")
+    assert fix_source(source)[0] == fixed
+    # Also when they come first.
+    source = source.replace("Do it.", f"Do {extra}")
+    assert fix_source(source)[0] == source.replace("default 2", "default 1")
+
+
+def test_docstring_that_starts_with_a_continuation():
+    source = parameters("x=1", "x : int, default 2").replace('"""Do', '"""\\\n    Do')
+    source = source.replace("-" * 10, "---")
+    expected = source.replace("---", "-" * 10).replace("default 2", "default 1")
+    assert fix_source(source)[0] == expected
+
+
+def test_text_written_with_escapes_is_reported_but_not_fixed():
+    source = parameters("x=11", "x : int, default 1\\x32")
+    assert rules(source) == ["wrong-default"]
     assert fix_source(source)[0] == source
+
+
+def test_fix_does_not_end_the_string_early():
+    one_line = 'def f(x="a"):\n    "Do.\\n\\nParameters\\n----------\\nx : str, default 1\\n"\n'
+    at_end = (
+        'def f(x="a"):\n    """Do.\n\n    Parameters\n    ----------\n    x : str, default 1"""\n'
+    )
+    for source in (one_line, at_end):
+        assert rules(source) == ["wrong-default"]
+        assert fix_source(source)[0] == source
 
 
 @pytest.mark.parametrize(
