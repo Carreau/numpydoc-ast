@@ -17,11 +17,11 @@ doc = parse("""Compute a thing.
     """)
 
 mode = doc["Parameters"].items[1]
-mode.names[0].value         # "mode"
-mode.type.choices           # ("'fast'", "'safe'")
-mode.type.default           # "'fast'"
-mode.names[0].span          # start=(6, 4), end=(6, 8): 0-based line and column
-doc.to_dict(spans=True)     # JSON-serialisable
+mode.names[0].value  # "mode"
+mode.type.choices  # ("'fast'", "'safe'")
+mode.type.default  # "'fast'"
+mode.names[0].span  # start=(6, 4), end=(6, 8): 0-based line and column
+doc.to_dict(spans=True)  # JSON-serialisable
 ```
 
 - `parse_object(obj)` reads a live object.
@@ -86,7 +86,20 @@ sequences are skipped, because positions in them cannot be mapped. Parameters
 added by decorators are not visible, so unknown names are not reported on
 decorated functions.
 
-There is a pre-commit hook, `numpydoc-ast`.
+For [pre-commit](https://pre-commit.com), use a local hook. This repository
+stores its objects with SHA-256, which pre-commit cannot fetch directly:
+
+```yaml
+- repo: local
+  hooks:
+    - id: numpydoc-ast
+      name: numpydoc-ast
+      entry: numpydoc-ast check --fix
+      language: python
+      types: [python]
+      additional_dependencies:
+        - numpydoc-ast @ git+https://github.com/Carreau/numpydoc-ast
+```
 
 ## Compatibility with numpydoc
 

@@ -1,6 +1,0 @@
-- id: numpydoc-ast
-  name: numpydoc-ast
-  description: Compare numpydoc docstrings with the code and fix them.
-  entry: numpydoc-ast check --fix
-  language: python
-  types: [python]
