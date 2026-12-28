@@ -21,6 +21,10 @@ class SourceDocstring:
     #: Where the text starts in the file, or None if escapes or implicit
     #: concatenation mean that positions cannot be mapped.
     origin: Position | None
+    #: The documented module, class or function.
+    node: ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+    #: The class whose body holds ``node`` directly, for methods.
+    owner: ast.ClassDef | None
 
     def file_position(self, position: Position) -> Position | None:
         """Convert a docstring position into a 0-based position in the file."""
@@ -32,25 +36,28 @@ class SourceDocstring:
 
 def parse_source(source: str) -> Iterator[SourceDocstring]:
     """Yield every docstring in ``source``, in file order."""
-    lines = source.splitlines()
-    pending: list[tuple[str, ast.AST]] = [("", ast.parse(source))]
+    lines = source.split("\n")
+    pending: list[tuple[str, ast.AST, ast.ClassDef | None]] = [("", ast.parse(source), None)]
     while pending:
-        name, node = pending.pop()
+        name, node, owner = pending.pop()
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             text = ast.get_docstring(node, clean=False)
             if text is not None:
                 literal = node.body[0].value  # type: ignore[attr-defined]
-                yield SourceDocstring(name, parse(text), _origin(source, lines, literal, text))
+                origin = _origin(source, lines, literal, text)
+                yield SourceDocstring(name, parse(text), origin, node, owner)
         children = []
         for child in ast.iter_child_nodes(node):
             own = getattr(child, "name", None) if isinstance(child, ast.stmt) else None
-            children.append((f"{name}.{own}".lstrip(".") if own else name, child))
+            inside = node if isinstance(node, ast.ClassDef) else None
+            children.append((f"{name}.{own}".lstrip(".") if own else name, child, inside))
         pending.extend(reversed(children))
 
 
 def _origin(source: str, lines: list[str], node: ast.expr, text: str) -> Position | None:
     match = _LITERAL.match(ast.get_source_segment(source, node) or "")
-    if match is None or match[2] != text:
+    # The parser turns Windows line endings into "\n".
+    if match is None or match[2].replace("\r\n", "\n") != text:
         return None
     # ast counts columns in UTF-8 bytes.
     row = node.lineno - 1

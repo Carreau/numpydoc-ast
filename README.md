@@ -27,7 +27,7 @@ doc.to_dict(spans=True)     # JSON-serialisable
 - `parse_object(obj)` reads a live object.
 - `parse_source(text)` reads every docstring of a Python file without importing
   it, and converts positions to positions in the file.
-- `python -m numpydoc_ast numpy.mean` or `... file.py` prints JSON.
+- `numpydoc-ast show numpy.mean` or `... show file.py` prints JSON.
 - `numpydoc_ast.rst.parse_rst(block)` parses a description with
   tree-sitter-rst and maps its nodes back to the docstring (`[rst]` extra).
 
@@ -52,12 +52,41 @@ Parsing never raises. Problems such as a misspelled heading, a duplicate
 section or `x: int` without the space are listed in `diagnostics`, and their
 text stays in the tree.
 
-## Checking docstrings against signatures
+## Checking docstrings against the code
 
-`python tools/check_signatures.py PACKAGE_OR_FILE` is an example of what the tree
-allows. It reports misspelled, unknown and undocumented parameters, and
-documented defaults that differ from the real ones, at their position in the
-file. It does not import the code, so it cannot see names added by decorators.
+```sh
+numpydoc-ast check src/            # report
+numpydoc-ast check --diff src/     # show the fixes
+numpydoc-ast check --fix src/      # apply them
+```
+
+Files are read, never imported. The exit status is 1 if problems are left.
+
+| Rule | Default | Fix |
+| --- | --- | --- |
+| `wrong-default`: the documented default differs from the signature | on | mostly |
+| `misspelled-parameter`: close to an undocumented parameter | on | mostly |
+| `misspelled-section`: such as `Return` or `Notes:` | on | mostly |
+| `missing-space-before-colon`: `x: int` | on | yes |
+| `underline-length`: on known sections | on | yes |
+| `none-default`: the default is None or a placeholder, the docs give a value | off | no |
+| `required-but-optional`: documented as optional, but has no default | off | no |
+| `unknown-parameter` | off | no |
+| `undocumented-parameter` | off | no |
+
+Choose rules with `--select`, `--extend-select` and `--ignore`. To silence one
+docstring, put `# numpydoc-ast: ignore` or `# numpydoc-ast: ignore[wrong-default]`
+after its closing quotes.
+
+A fix makes the docstring follow the signature, so check that the signature is
+right. A fix that would change anything except docstrings is refused. A problem
+is reported without a fix when the right answer is unclear, for example when the
+real default is not among the documented choices. Docstrings that contain escape
+sequences are skipped, because positions in them cannot be mapped. Parameters
+added by decorators are not visible, so unknown names are not reported on
+decorated functions.
+
+There is a pre-commit hook, `numpydoc-ast`.
 
 ## Compatibility with numpydoc
 
