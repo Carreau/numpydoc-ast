@@ -66,7 +66,9 @@ Files are read, never imported. The exit status is 1 if problems are left.
 | --- | --- | --- |
 | `wrong-default`: the documented default differs from the signature | on | mostly |
 | `misspelled-parameter`: close to an undocumented parameter | on | mostly |
-| `misspelled-section`: such as `Return` or `Notes:` | on | mostly |
+| `misspelled-section`: such as `Return`, `Notes:` or `Arguments` | on | mostly |
+| `missing-blank-line`: a heading right below text, which numpydoc reads as text | on | mostly |
+| `missing-stars`: `args` for `*args` | on | yes |
 | `missing-space-before-colon`: `x: int` | on | yes |
 | `underline-length`: on known sections | on | yes |
 | `none-default`: the default is None or a placeholder, the docs give a value | off | no |

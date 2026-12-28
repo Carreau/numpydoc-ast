@@ -34,6 +34,9 @@ def rules(source, selected=tuple(RULES)):
         ("rates", "rate : int\n    See `rate`.", "rates : int\n    See `rates`."),
         ("x", "x: int", "x : int"),
         ("x, *args", "x, *args: int", "x, *args : int"),
+        ("*args, **kw", "args : int\nkw : int", "*args : int\n**kw : int"),
+        ("**kw", "*kw : int", "**kw : int"),
+        ("x", "x : int\nReturns\n-------\nint", "x : int\n\nReturns\n-------\nint"),
         ("x=1", "x: int, default 2", "x : int, default 1"),  # needs two passes
     ],
 )
@@ -105,6 +108,27 @@ def test_class_docstring_uses_the_constructor():
 )
 def test_headings(before, after):
     assert fix_source(function("", before))[0] == function("", after)
+
+
+def test_arguments_heading():
+    body = "Arguments\n---------\nx : int"
+    assert fix_source(function("x", body))[0] == parameters("x", "x : int")
+    # Not the parameters of this function.
+    assert rules(function("y", body)) == []
+    assert rules(function("x", "Options\n-------\nx : int")) == []
+
+
+def test_missing_blank_line_below_the_summary():
+    source = 'def f(x):\n    """Do it.\n    Parameters\n    ----------\n    x : int\n    """\n'
+    fixed = source.replace("Do it.\n", "Do it.\n\n")
+    assert fix_source(source)[0] == fixed
+    assert fix_source(source.replace("\n", "\r\n"))[0] == fixed.replace("\n", "\r\n")
+
+
+def test_no_blank_line_added_before_a_repeated_section_or_example():
+    twice = function("", "Notes\n-----\nA\nNotes\n-----\nB")
+    assert fix_source(twice)[0] == twice
+    assert rules(function("", "Notes\n-----\nA::\n\n    B\n    Notes\n    -----")) == []
 
 
 def test_headings_are_not_merged_or_guessed():
