@@ -59,7 +59,7 @@ def parse_source(source: str) -> Iterator[SourceDocstring]:
             text = ast.get_docstring(node, clean=False)
             if text is not None:
                 literal = node.body[0].value  # type: ignore[attr-defined]
-                origin, places = _locate(source, lines, literal, text)
+                origin, places = _locate(lines, literal, text)
                 yield SourceDocstring(name, text, parse(text), origin, node, owner, places)
         children = []
         for child in ast.iter_child_nodes(node):
@@ -70,10 +70,10 @@ def parse_source(source: str) -> Iterator[SourceDocstring]:
 
 
 def _locate(
-    source: str, lines: list[str], node: ast.expr, text: str
+    lines: list[str], node: ast.expr, text: str
 ) -> tuple[Position | None, tuple[tuple[Position, ...], ...] | None]:
     """The ``origin`` and ``places`` of a docstring."""
-    match = _LITERAL.match(ast.get_source_segment(source, node) or "")
+    match = _LITERAL.match(_segment(lines, node))
     if match is None:
         return None, None
     # ast counts columns in UTF-8 bytes.
@@ -86,6 +86,19 @@ def _locate(
     if match["prefix"] in ("r", "R"):
         return None, None
     return None, _places(match["body"], origin, text)
+
+
+def _segment(lines: list[str], node: ast.expr) -> str:
+    """The source of ``node``; `ast.get_source_segment` splits the whole file each time."""
+    assert node.end_lineno is not None and node.end_col_offset is not None
+    # ast counts columns in UTF-8 bytes.
+    first, last = lines[node.lineno - 1].encode(), lines[node.end_lineno - 1].encode()
+    if node.lineno == node.end_lineno:
+        return first[node.col_offset : node.end_col_offset].decode()
+    middle = lines[node.lineno : node.end_lineno - 1]
+    return "\n".join(
+        (first[node.col_offset :].decode(), *middle, last[: node.end_col_offset].decode())
+    )
 
 
 def _places(body: str, origin: Position, text: str) -> tuple[tuple[Position, ...], ...] | None:
