@@ -50,6 +50,10 @@ class Edit:
     text: str
 
 
+#: Empty when a person has to decide.
+_Fix = tuple[Edit, ...]
+
+
 @dataclass(frozen=True, slots=True)
 class Finding:
     rule: str
@@ -65,9 +69,9 @@ def check_source(source: str, rules: Collection[str] = DEFAULT_RULES) -> list[Fi
     lines = source.split("\n")
     findings = []
     for item in parse_source(source):
-        if item.origin is not None:
+        if item.file_position(Position(0, 0)) is not None:
             ignored = _ignored_rules(item, lines)
-            checker = _Checker(item, item.origin, lines)
+            checker = _Checker(item, lines)
             findings += [f for f in checker.run() if f.rule in rules and f.rule not in ignored]
     return sorted(findings, key=lambda finding: finding.position)
 
@@ -109,6 +113,11 @@ def fix_source(
     return source, fixed, left
 
 
+def _all(*fixes: _Fix) -> _Fix:
+    """Combine fixes that only make sense together."""
+    return tuple(edit for fix in fixes for edit in fix) if all(fixes) else ()
+
+
 def _overlap(a: Edit, b: Edit) -> bool:
     return a.line == b.line and a.start <= b.end and b.start <= a.end
 
@@ -141,10 +150,10 @@ def _ignored_rules(item: SourceDocstring, lines: list[str]) -> Collection[str]:
 class _Checker:
     """Checks for one docstring."""
 
-    def __init__(self, item: SourceDocstring, origin: Position, lines: list[str]) -> None:
+    def __init__(self, item: SourceDocstring, lines: list[str]) -> None:
         self.item = item
         self.doc = item.docstring
-        self.origin = origin
+        self.text = item.text.split("\n")
         self.lines = lines
         self.is_method = item.owner is not None
 
@@ -155,14 +164,30 @@ class _Checker:
             yield from self.check_parameters(function)
 
     def place(self, position: Position) -> Position:
-        column = position.column + (self.origin.column if position.line == 0 else 0)
-        return Position(self.origin.line + position.line, column)
+        place = self.item.file_position(position)
+        assert place is not None
+        return place
 
-    def replace(self, node: Text | TypeSpec, text: str, start: int = 0, end: int = -1) -> Edit:
+    def replace(self, node: Text | TypeSpec, text: str, start: int = 0, end: int = -1) -> _Fix:
         """Replace ``[start:end]`` of a node, by default all of it."""
-        at = self.place(node.span.start)
-        length = node.span.end.column - node.span.start.column if end < 0 else end
-        return Edit(at.line, at.column + start, at.column + length, text)
+        (row, column), (_, stop) = node.span
+        return self.edit(row, column + start, stop if end < 0 else column + end, text)
+
+    def edit(self, row: int, start: int, end: int, text: str) -> _Fix:
+        """Replace part of a docstring line, if the file has it in the same form."""
+        first = self.place(Position(row, start))
+        old = self.text[row][start:end]
+        if self.lines[first.line][first.column : first.column + len(old)] != old:
+            return ()
+        literal = self.item.node.body[0]
+        source = self.lines[literal.lineno - 1].encode()[literal.col_offset :].decode()
+        quote = source.lstrip("rRuU")[:3]
+        if quote not in ('"""', "'''"):
+            if quote[0] in text or "\n" in text:
+                return ()
+        elif text.endswith(quote[0]) and row == len(self.text) - 1 and end == len(self.text[row]):
+            return ()
+        return (Edit(first.line, first.column, first.column + len(old), text),)
 
     # Headings
 
@@ -170,14 +195,12 @@ class _Checker:
         for diagnostic in self.doc.diagnostics:
             if diagnostic.code == "underline-length":
                 title, below = diagnostic.span
-                start = self.place(title)
-                line = self.lines[start.line][start.column :].strip()
+                line = self.text[title.line][title.column :].strip()
                 if canonical_name(line) in KNOWN_SECTIONS:
-                    end = self.place(below)
-                    underline = self.lines[end.line][: end.column].lstrip()
-                    begin = end.column - len(underline)
-                    edit = Edit(end.line, begin, end.column, underline[0] * len(line))
-                    yield Finding(diagnostic.code, diagnostic.message, start, (edit,))
+                    underline = self.text[below.line][: below.column].lstrip()
+                    begin = below.column - len(underline)
+                    fix = self.edit(below.line, begin, below.column, underline[0] * len(line))
+                    yield Finding(diagnostic.code, diagnostic.message, self.place(title), fix)
         taken = {section.name for section in self.doc.sections}
         for section in self.doc.sections:
             # "Example 1" is a heading of its own.
@@ -210,23 +233,25 @@ class _Checker:
             ):
                 continue
             position = self.place(title.stripped().span.start)
-            fix: tuple[Edit, ...] = ()
-            if name not in taken:
+            fix: _Fix = ()
+            if name not in taken and self.place(Position(title.row, 0)).column == 0:
                 taken.add(name)
                 newline = "\r\n" if self.lines[position.line].endswith("\r") else "\n"
-                fix = (Edit(position.line, 0, 0, newline),)
+                fix = self.edit(title.row, 0, 0, newline)
             message = f"Section {name!r} needs a blank line before it"
             yield Finding("missing-blank-line", message, position, fix)
 
     def rename_section(self, section: Section, name: str, taken: set[str]) -> Iterator[Finding]:
         if section.underline is None:
             return
-        fix: tuple[Edit, ...] = ()
+        fix: _Fix = ()
         # numpydoc rejects a docstring that has the same section twice.
         if name not in taken:
             taken.add(name)
             underline = section.underline.value[0] * len(name)
-            fix = (self.replace(section.title, name), self.replace(section.underline, underline))
+            fix = _all(
+                self.replace(section.title, name), self.replace(section.underline, underline)
+            )
         message = f"Section {section.title.value!r} should be {name!r}"
         yield Finding("misspelled-section", message, self.place(section.title.span.start), fix)
 
@@ -257,7 +282,7 @@ class _Checker:
                     "missing-space-before-colon",
                     f"Parameter {parameter.header.value!r} has no space before the colon",
                     self.place(parameter.header.span.start),
-                    (self.replace(parameter.header, " ", colon, colon),),
+                    self.replace(parameter.header, " ", colon, colon),
                 )
                 known -= known_names
 
@@ -273,7 +298,7 @@ class _Checker:
             elif right := starred.get(name.value.lstrip("*")):
                 message = f"{name.value!r} should be {right!r}"
                 where = self.place(name.span.start)
-                yield Finding("missing-stars", message, where, (self.replace(name, right),))
+                yield Finding("missing-stars", message, where, self.replace(name, right))
             elif name.value.lstrip("*") not in known and closed and name.value.isidentifier():
                 yield from self.check_unknown(name, missing)
         if missing:
@@ -292,18 +317,21 @@ class _Checker:
             return
         right = close[0]
         missing.remove(right)
-        fix: tuple[Edit, ...] = ()
+        fix: _Fix = ()
         # "x_min" may well be a leftover, not a misspelling of "y_min".
         if len(name.value) != len(right) or sorted(name.value) == sorted(right):
-            fix = (self.replace(name, right), *self.rename_mentions(name.value, right))
+            fix = self.replace(name, right)
+            if fix:
+                fix += tuple(self.rename_mentions(name.value, right))
         message = f"{name.value!r} should be {right!r}"
         yield Finding("misspelled-parameter", message, where, fix)
 
     def rename_mentions(self, wrong: str, right: str) -> Iterator[Edit]:
         """Follow a rename in the names that the docstring quotes in backticks."""
         literal = self.item.node.body[0]
-        for row in range(self.origin.line, literal.end_lineno or self.origin.line):
-            start = self.origin.column if row == self.origin.line else 0
+        origin = self.place(Position(0, 0))
+        for row in range(origin.line, literal.end_lineno or origin.line):
+            start = origin.column if row == origin.line else 0
             for match in re.compile(f"(?<=`){re.escape(wrong)}(?=`)").finditer(
                 self.lines[row], start
             ):
@@ -335,7 +363,7 @@ class _Checker:
         right = self.source_of(default)
         if isinstance(value, str) and text[0] in "'\"" and text[0] not in right[1:-1]:
             right = text[0] + right[1:-1] + text[0]
-        fix: tuple[Edit, ...] = ()
+        fix: _Fix = ()
         # A line with several names documents a default for each of them.
         if len(parameter.names) == 1 and _allowed(right, type_):
             fix = self.fix_default(type_, text, right)
@@ -348,14 +376,14 @@ class _Checker:
             return line[node.col_offset : node.end_col_offset].decode()
         return ast.unparse(node)
 
-    def fix_default(self, type_: TypeSpec, wrong: str, right: str) -> tuple[Edit, ...]:
+    def fix_default(self, type_: TypeSpec, wrong: str, right: str) -> _Fix:
         if "\\" in right or '"""' in right or "'''" in right:
             return ()
         pattern = rf"\bdefaults?\b\s*(?:is\b|to\b|[:=])?\s*`*({re.escape(wrong)})(?![\w.])"
         matches = list(re.finditer(pattern, type_.text, re.I))
         if len(matches) != 1:
             return ()
-        return (self.replace(type_, right, *matches[0].span(1)),)
+        return self.replace(type_, right, *matches[0].span(1))
 
 
 def _described_function(item: SourceDocstring) -> _Function | None:

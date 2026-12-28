@@ -7,6 +7,7 @@ import pytest
 from numpydoc_ast import (
     CodeExample,
     ParameterSection,
+    Position,
     Prose,
     parse,
     parse_object,
@@ -254,9 +255,28 @@ def test_parse_source_maps_to_file_positions():
     assert source.split("\n")[line][column:] == "Sum é."
 
 
-def test_parse_source_does_not_guess_positions_of_escaped_text():
-    (found,) = parse_source('def f():\n    "A\\tb."\n')
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_parse_source_maps_positions_through_escapes(newline):
+    source = (
+        'def f():\n    """\\\n    A\\tb \\N{BULLET} c.\n\n    \\x41 \\d é\\\n    z\\nw\n    """\n'
+    )
+    source = source.replace("\n", newline)
+    (found,) = parse_source(source)
     assert found.origin is None
+    lines = source.split("\n")
+    for row, line in enumerate(found.text.split("\n")):
+        for column, character in enumerate(line):
+            place = found.file_position(Position(row, column))
+            written = lines[place.line][place.column :]
+            assert written.startswith((character, "\\t", "\\N", "\\x41"))
+    place = found.file_position(Position(found.text.count("\n") - 1, 0))
+    assert lines[place.line][place.column :].startswith("w")
+
+
+def test_parse_source_does_not_guess_positions_of_concatenated_text():
+    (found,) = parse_source('def f():\n    "A " "b."\n')
+    assert found.origin is None
+    assert found.file_position(Position(0, 0)) is None
 
 
 def test_parse_object():

@@ -83,8 +83,9 @@ after its closing quotes.
 A fix makes the docstring follow the signature, so check that the signature is
 right. A fix that would change anything except docstrings is refused. A problem
 is reported without a fix when the right answer is unclear, for example when the
-real default is not among the documented choices. Docstrings that contain escape
-sequences are skipped, because positions in them cannot be mapped. Parameters
+real default is not among the documented choices, or when the part to change is
+written with escape sequences. Implicitly concatenated docstrings are skipped,
+because positions in them cannot be mapped. Parameters
 added by decorators are not visible, so unknown names are not reported on
 decorated functions.
 
