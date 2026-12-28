@@ -10,12 +10,14 @@ import pydoc
 import sys
 import tokenize
 import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from pathlib import Path
 
 from .lint import DEFAULT_RULES, RULES, Finding, check_source, fix_source
+from .nodes import Docstring
+from .parser import parse as parse_ours
 from .parser import parse_object
 from .source import parse_source
 
@@ -36,6 +38,12 @@ def main() -> int:
     check.add_argument("--select", type=_rules, help="run only these rules, or 'all'")
     check.add_argument("--extend-select", type=_rules, default=frozenset(), help="add rules")
     check.add_argument("--ignore", type=_rules, default=frozenset(), help="skip rules")
+    check.add_argument(
+        "--parser",
+        choices=("numpydoc-ast", "pydocstring"),
+        default="numpydoc-ast",
+        help="experimental: 'pydocstring' needs the package pydocstring-rs",
+    )
     check.epilog = f"Rules: {', '.join(r if on else f'{r} (off)' for r, on in RULES.items())}"
 
     options = parser.parse_args()
@@ -46,7 +54,8 @@ def main() -> int:
             parser.error(f"{path} does not exist")
     selected = DEFAULT_RULES if options.select is None else options.select
     rules = (selected | options.extend_select) - options.ignore
-    return _check(options.paths, rules, "fix" if options.fix else "diff" if options.diff else "")
+    action = "fix" if options.fix else "diff" if options.diff else ""
+    return _check(options.paths, rules, action, options.parser)
 
 
 def _rules(text: str) -> frozenset[str]:
@@ -71,9 +80,9 @@ def _show(target: str, spans: bool, parser: argparse.ArgumentParser) -> int:
     return 0
 
 
-def _check(paths: Iterable[Path], rules: frozenset[str], mode: str) -> int:
+def _check(paths: Iterable[Path], rules: frozenset[str], mode: str, parser: str) -> int:
     files = list(dict.fromkeys(_files(paths)))
-    work = partial(_check_file, rules=rules, mode=mode)
+    work = partial(_check_file, rules=rules, mode=mode, parser=parser)
     if len(files) < 50:
         results = [work(path) for path in files]
     else:
@@ -108,16 +117,19 @@ def _check(paths: Iterable[Path], rules: frozenset[str], mode: str) -> int:
 
 
 def _check_file(
-    path: Path, rules: frozenset[str], mode: str
+    path: Path, rules: frozenset[str], mode: str, parser: str
 ) -> tuple[list[Finding], int, str, str]:
     """Findings that are left, how many were fixed, the diff and any error."""
+    parse: Callable[[str], Docstring] = parse_ours
+    if parser == "pydocstring":
+        from .pydocstring import parse
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)
         try:
             source, encoding = _read(path)
             if not mode:
-                return check_source(source, rules), 0, "", ""
-            new, fixed, left = fix_source(source, rules)
+                return check_source(source, rules, parse), 0, "", ""
+            new, fixed, left = fix_source(source, rules, parse)
         except (SyntaxError, UnicodeDecodeError, ValueError) as error:
             return [], 0, "", f"cannot be read: {error}"
         diff = ""

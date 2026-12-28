@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           enable-cache: false
-      - run: uv run --extra rst pytest
+      - run: uv run --extra rst --extra pydocstring pytest
 
   lint:
     name: Lint and build
@@ -52,7 +52,7 @@ jobs:
           enable-cache: false
       - run: uv run ruff check
       - run: uv run ruff format --check
-      - run: uv run --extra rst mypy
+      - run: uv run --extra rst --extra pydocstring mypy
       - run: uv run numpydoc-ast check src tools
       - run: uv build
 

@@ -8,11 +8,11 @@ from __future__ import annotations
 import ast
 import difflib
 import re
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 
-from .nodes import Block, Parameter, ParameterSection, Position, Section, Text, TypeSpec
-from .parser import KNOWN_SECTIONS, canonical_name
+from .nodes import Block, Docstring, Parameter, ParameterSection, Position, Section, Text, TypeSpec
+from .parser import KNOWN_SECTIONS, canonical_name, parse
 from .source import SourceDocstring, parse_source
 
 #: Every rule, and whether it is on by default.
@@ -64,11 +64,15 @@ class Finding:
     fix: tuple[Edit, ...] = ()
 
 
-def check_source(source: str, rules: Collection[str] = DEFAULT_RULES) -> list[Finding]:
+def check_source(
+    source: str,
+    rules: Collection[str] = DEFAULT_RULES,
+    parse: Callable[[str], Docstring] = parse,
+) -> list[Finding]:
     """Check every docstring of a Python file, in file order."""
     lines = source.split("\n")
     findings = []
-    for item in parse_source(source):
+    for item in parse_source(source, parse):
         if item.file_position(Position(0, 0)) is not None:
             ignored = _ignored_rules(item, lines)
             checker = _Checker(item, lines)
@@ -77,7 +81,9 @@ def check_source(source: str, rules: Collection[str] = DEFAULT_RULES) -> list[Fi
 
 
 def fix_source(
-    source: str, rules: Collection[str] = DEFAULT_RULES
+    source: str,
+    rules: Collection[str] = DEFAULT_RULES,
+    parse: Callable[[str], Docstring] = parse,
 ) -> tuple[str, list[Finding], list[Finding]]:
     """Apply every available fix.
 
@@ -92,7 +98,7 @@ def fix_source(
     """
     original = source
     fixed: list[Finding] = []
-    left = check_source(source, rules)
+    left = check_source(source, rules, parse)
     # A fix can uncover another problem, such as below a repaired heading.
     for _ in range(5):
         edits: list[Edit] = []
@@ -107,7 +113,7 @@ def fix_source(
             line = lines[edit.line]
             lines[edit.line] = line[: edit.start] + edit.text + line[edit.end :]
         source = "\n".join(lines)
-        left = check_source(source, rules)
+        left = check_source(source, rules, parse)
     if fixed and _code_only(source) != _code_only(original):
         raise RuntimeError("a fix would have changed code outside docstrings")
     return source, fixed, left

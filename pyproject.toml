@@ -14,6 +14,7 @@ dependencies = []
 [project.optional-dependencies]
 rst = ["py-tree-sitter-rst>=0.3.0", "tree-sitter"]
 compat = ["numpydoc>=1.11"]
+pydocstring = ["pydocstring-rs>=0.4.1"]
 
 [project.scripts]
 numpydoc-ast = "numpydoc_ast.__main__:main"
