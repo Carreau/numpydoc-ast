@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import re
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from .nodes import Docstring, Position
@@ -49,7 +49,9 @@ class SourceDocstring:
         return Position(self.origin.line + position.line, column)
 
 
-def parse_source(source: str) -> Iterator[SourceDocstring]:
+def parse_source(
+    source: str, parse: Callable[[str], Docstring] = parse
+) -> Iterator[SourceDocstring]:
     """Yield every docstring in ``source``, in file order."""
     lines = source.split("\n")
     pending: list[tuple[str, ast.AST, ast.ClassDef | None]] = [("", ast.parse(source), None)]
